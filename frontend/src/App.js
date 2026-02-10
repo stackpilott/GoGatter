@@ -10,6 +10,66 @@ function App() {
   const socket = useRef(null);
   const inputRef = useRef(null);
   const [tone, setTone] = useState({ label: "neutral", score: 0, evidence: {} });
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+
+  const toneEmojiMap = {
+    positive: ["😊", "✨", "👍"],
+    excited: ["🎉", "🚀", "🔥"],
+    curious: ["🤔", "🧐", "💡"],
+    negative: ["😞", "💔", "😕"],
+    angry: ["😡", "💢", "👎"],
+    neutral: ["🙂", "😐", "💬"],
+  };
+
+  const computeToneLocal = (text) => {
+    const tokens = (text.toLowerCase().match(/[a-z']+/g) || []);
+    const positive = new Set(["great","awesome","nice","love","happy","cool","amazing","good","thanks","thank","yay","lol","lmao","perfect","fantastic","sweet","win","wins","success","succeed","smooth","easy","fixed","working","resolved","appreciate","grateful","brilliant"]);
+    const negative = new Set(["bad","sad","angry","mad","hate","terrible","awful","worst","sorry","ugh","annoyed","frustrated","broken","bug","issue","fails","failed","failing","error","errors","problem","problems","crash","crashed","hang","stuck","slow","lag","confusing"]);
+    const question = new Set(["why","how","what","when","where","who","can","does","do","is","are"]);
+    const excited = new Set(["wow","omg","yo","yay","lets","let's","woo","yess"]);
+    const intensifiers = new Set(["very","really","so","extremely","super","too","quite","absolutely"]);
+    const negations = new Set(["not","no","never","dont","don't","isnt","isn't","cant","can't","wont","won't"]);
+
+    let pos = 0;
+    let neg = 0;
+    let q = 0;
+    let ex = 0;
+    let intensity = 0;
+    let negationWindow = 0;
+    for (const t of tokens) {
+      if (intensifiers.has(t)) {
+        intensity += 1;
+        negationWindow = 0;
+        continue;
+      }
+      if (negations.has(t)) {
+        negationWindow = 3;
+        continue;
+      }
+      const isPos = positive.has(t);
+      const isNeg = negative.has(t);
+      if (negationWindow > 0) {
+        if (isPos) neg += 1;
+        else if (isNeg) pos += 1;
+        negationWindow -= 1;
+        continue;
+      }
+      if (isPos) pos += 1;
+      if (isNeg) neg += 1;
+      if (question.has(t)) q += 1;
+      if (excited.has(t)) ex += 1;
+    }
+    q += (text.match(/\?/g) || []).length;
+    ex += (text.match(/!/g) || []).length;
+
+    let score = (pos - neg) + (0.2 * ex) - (0.1 * q) + (0.3 * intensity);
+    let label = "neutral";
+    if (score >= 2) label = "positive";
+    else if (score <= -2) label = "negative";
+    if (ex >= 2 && (label === "positive" || label === "neutral")) label = "excited";
+    if (q >= 3 && label === "neutral") label = "curious";
+    return { label, score, evidence: { positive: pos, negative: neg, questions: q, exclaim: ex, intensity } };
+  };
 
   useEffect(() => {
     socket.current = new WebSocket("ws://localhost:8080/ws");
@@ -60,8 +120,28 @@ function App() {
   };
 
   const handleKeyDown = (e) => {
+    if (e.key === "Escape") {
+      setEmojiPickerOpen(false);
+      return;
+    }
     if (e.ctrlKey && !e.shiftKey) {
       const key = e.key.toLowerCase();
+      if (key === "control") {
+        e.preventDefault();
+        setEmojiPickerOpen(true);
+        return;
+      }
+      if (emojiPickerOpen && (key === "s" || key === "d" || key === "f")) {
+        e.preventDefault();
+        const idx = key === "s" ? 0 : key === "d" ? 1 : 2;
+        const options = toneEmojiMap[tone.label] || toneEmojiMap.neutral;
+        const chosen = options[idx];
+        if (chosen) {
+          insertAtCursor(chosen);
+          setEmojiPickerOpen(false);
+        }
+        return;
+      }
       if (emojiShortcuts[key]) {
         e.preventDefault();
         insertAtCursor(emojiShortcuts[key]);
@@ -74,41 +154,17 @@ function App() {
   };
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(async () => {
+    const timeoutId = setTimeout(() => {
       const trimmed = input.trim();
       if (!trimmed && messages.length === 0) {
         setTone({ label: "neutral", score: 0, evidence: {} });
         return;
       }
-      try {
-        const res = await fetch("http://localhost:8080/tone", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            lines: trimmed ? [trimmed] : [],
-            history: messages.slice(-12),
-          }),
-          signal: controller.signal,
-        });
-        if (!res.ok) {
-          throw new Error(`tone failed: ${res.status}`);
-        }
-        const data = await res.json();
-        setTone({
-          label: data.tone || "neutral",
-          score: typeof data.score === "number" ? data.score : 0,
-          evidence: data.evidence || {},
-        });
-      } catch (err) {
-        if (err.name === "AbortError") return;
-      }
-    }, 350);
+      const localText = trimmed || messages.map(m => m.content).join(" ");
+      setTone(computeToneLocal(localText));
+    }, 120);
 
-    return () => {
-      controller.abort();
-      clearTimeout(timeoutId);
-    };
+    return () => clearTimeout(timeoutId);
   }, [input, messages]);
 
   return (
@@ -145,6 +201,26 @@ function App() {
           <ChatHistory messages={messages} currentUser={username} />
 
           <div className="inputArea">
+            {emojiPickerOpen && (
+              <div className="emojiPicker">
+                <div className="emojiHeader">Tone emojis</div>
+                <div className="emojiRow">
+                  {(toneEmojiMap[tone.label] || toneEmojiMap.neutral).map((emo) => (
+                    <button
+                      key={emo}
+                      className="emojiItem"
+                      onClick={() => {
+                        insertAtCursor(emo);
+                        setEmojiPickerOpen(false);
+                      }}
+                    >
+                      {emo}
+                    </button>
+                  ))}
+                </div>
+                <div className="emojiHint">Esc to close</div>
+              </div>
+            )}
             <input 
               className="input"
               placeholder="Write a message..."
