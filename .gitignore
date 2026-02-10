@@ -1,0 +1,32 @@
+/.env
+/backend/.env
+
+# Go
+/backend/tmp/
+/backend/*.exe
+/backend/*.exe~
+/backend/*.dll
+/backend/*.so
+/backend/*.dylib
+/backend/*.test
+/backend/*.out
+/backend/coverage*
+
+# Node / React
+/frontend/node_modules/
+/frontend/build/
+/frontend/.cache/
+/frontend/.parcel-cache/
+/frontend/npm-debug.log*
+/frontend/yarn-debug.log*
+/frontend/yarn-error.log*
+/frontend/pnpm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
